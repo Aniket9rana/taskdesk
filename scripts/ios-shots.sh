@@ -286,6 +286,7 @@ shot() { # name, wait seconds, launch args…
   local name="$1" wait="$2"; shift 2
   xcrun simctl terminate "$DEV" dev.taskdesk.mobile 2>/dev/null || true
   xcrun simctl launch "$DEV" dev.taskdesk.mobile ${LANG_ARGS[@]+"${LANG_ARGS[@]}"} -demoPair "$PAIR" "$@"
+  [ -z "${BAR:-}" ] || xcrun simctl status_bar "$DEV" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode notSupported --batteryState charged --batteryLevel 100 || true
   sleep "$wait"
   xcrun simctl io "$DEV" screenshot ${SHOTS_DISPLAY:+--display="$SHOTS_DISPLAY" --mask=black} "$OUT/$name.png"
 }
@@ -425,7 +426,9 @@ if [ "${SHOTS_ONLY:-}" = addbutton ]; then
   kill %1 2>/dev/null || true; exit 0
 fi
 if [ "${SHOTS_ONLY:-}" = store ]; then
-  xcrun simctl status_bar "$DEV" override --time "2026-01-13T09:41:00" --dataNetwork wifi --wifiBars 3 --batteryState charged --batteryLevel 100 || true
+  # Apple's 9:41 and a full status bar; set again before every shot (a relaunch can drop it), the time as plain text
+  # (an ISO date was ignored: the shots showed the runner's clock).
+  BAR=1
   shot store-00-warmup 20 -demoInApp 1  # the first start after the install is slow; this one is not used
   shot store-03-list 8 -demoInApp 1  # before the demo's two working tasks finish (Demo.swift workUntil, 20 s)
   shot store-01-ask 12 -demoInApp 1 -demoOpen t1

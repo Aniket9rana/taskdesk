@@ -1,5 +1,5 @@
 {
- "about": "Order and captions of the store screenshots (store/compose.py). ios/android: the raw shot's file name; iosText/androidText: a caption only for that store.",
+ "about": "Order and captions of the store screenshots (store/compose.py). ios/android: the raw shot's file name; iosText/androidText: a caption only for that store; duoSlide: the open iPhone Duo in the iPhone series. duo: the iPhone Duo series (raw: the Duo lane's shot of the inner screen).",
  "shots": [
   {
    "id": "answer",
@@ -24,6 +24,12 @@
    "android": "07-browser.png",
    "title": "Sign in for your agent",
    "sub": "When a site wants a person, open the agent's browser live."
+  },
+  {
+   "id": "duo",
+   "duoSlide": "store-01-ask.png",
+   "title": "Made for iPhone Duo",
+   "sub": "Unfold it: your tasks on one page, the chat on the other."
   },
   {
    "id": "list",
@@ -57,6 +63,45 @@
    "id": "private",
    "ios": "store-21-dark-ask.png",
    "android": "21-dark-ask.png",
+   "dark": true,
+   "title": "Your server. Your data.",
+   "sub": "No account with us. No ads, no tracking."
+  }
+ ],
+ "duo": [
+  {
+   "id": "duo-split",
+   "raw": "store-01-ask.png",
+   "title": "Made for iPhone Duo",
+   "sub": "Your tasks on one page, the conversation on the other."
+  },
+  {
+   "id": "duo-live",
+   "raw": "store-07-live.png",
+   "title": "The browser next to the chat",
+   "sub": "Sign in for your agent and keep the task in view."
+  },
+  {
+   "id": "duo-pay",
+   "raw": "store-02-pay.png",
+   "title": "Nothing gets paid without you",
+   "sub": "Payments and logins wait for Touch ID."
+  },
+  {
+   "id": "duo-done",
+   "raw": "store-04-done.png",
+   "title": "Done, with the next step",
+   "sub": "What changed, what's left for you, one tap to go on."
+  },
+  {
+   "id": "duo-bots",
+   "raw": "store-09-bot.png",
+   "title": "Give a Bot the whole job",
+   "sub": "It wakes up on its own and tells you only what's new."
+  },
+  {
+   "id": "duo-private",
+   "raw": "store-21-dark-ask.png",
    "dark": true,
    "title": "Your server. Your data.",
    "sub": "No account with us. No ads, no tracking."

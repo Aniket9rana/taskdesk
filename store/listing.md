@@ -48,7 +48,7 @@ Taskdesk is open source under the MIT license and works with Claude Code, Codex 
 No server yet? Tap "Try the demo" to see the app with sample tasks. Nothing leaves your phone.
 ```
 
-**Screenshot captions:** store/shots.json (iPhone 6.9" and iPad 13", 8 shots).
+**Screenshot captions:** store/shots.json (iPhone 6.9" 9 shots with the iPhone Duo slide, iPad 13" 8 shots, and the iPhone Duo series of 6 in its own App Store slot, which gives the "Made for iPhone Duo" badge).
 
 ## Google Play
 

@@ -17,6 +17,8 @@ OUT="$ROOT/ios-shots"; DATA="$(mktemp -d)"; IP="${SHOTS_IP:-100.64.0.11}"; PORT=
 # SHOTS_ONLY=imagerefs for a sent message whose "[image #n]" labels show as chips with thumbnails.
 # SHOTS_ONLY=preview for the pages an agent opened in the preview, and elements picked in it (Previews.swift).
 # SHOTS_ONLY=quote for a reply that quotes an earlier message, and a quote above the reply box.
+# SHOTS_ONLY=store for the raw App Store screenshots: the in-app demo (Demo.swift), the same story as Android's, and
+# the server browser's live view on a sample sign-in page (android/demo-live). Named store-*; framed by store/compose.
 # SHOTS_ONLY=german for the app in German (the person's setting `language`), shots named de-*.
 mkdir -p "$OUT" "$DATA/events"
 [ "${SHOTS_ONLY:-}" = workingchip ] && echo '{"workingChip":true}' > "$DATA/settings.json"
@@ -421,6 +423,27 @@ if [ "${SHOTS_ONLY:-}" = addbutton ]; then
   shot 90-add-bar-tasks 8
   shot 91-add-bar-todos 8 -demoSection todos
   kill %1 2>/dev/null || true; exit 0
+fi
+if [ "${SHOTS_ONLY:-}" = store ]; then
+  (cd "$ROOT/android/demo-live" && python3 -m http.server 8766 --bind 127.0.0.1 >/dev/null 2>&1) &
+  sleep 1
+  shot store-01-ask 10 -demoInApp 1 -demoOpen t1
+  shot store-02-pay 10 -demoInApp 1 -demoApproval store-card
+  shot store-03-list 10 -demoInApp 1
+  shot store-04-done 10 -demoInApp 1 -demoOpen t2
+  shot store-05-multi 10 -demoInApp 1 -demoOpen t3
+  shot store-06-working 10 -demoInApp 1 -demoOpen t4
+  shot store-07-live 14 -demoBrowser "http://127.0.0.1:8766/signin.html"
+  shot store-08-bots 12 -demoInApp 1 -demoTeam 1 -demoScrollBots 1
+  shot store-09-bot 12 -demoInApp 1 -demoTeam 1 -demoOpen b1
+  shot store-10-todos 10 -demoInApp 1 -demoSection todos
+  shot store-11-login 10 -demoInApp 1 -demoApproval login
+  xcrun simctl ui "$DEV" appearance dark
+  shot store-21-dark-ask 10 -demoInApp 1 -demoOpen t1
+  shot store-22-dark-list 10 -demoInApp 1
+  shot store-23-dark-pay 10 -demoInApp 1 -demoApproval store-card
+  xcrun simctl ui "$DEV" appearance light
+  kill %1 %2 2>/dev/null || true; exit 0
 fi
 if [ "${SHOTS_ONLY:-}" = german ]; then
   shot de-1-list 10

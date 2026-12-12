@@ -81,7 +81,7 @@ def main():
     w, h = SIZES[target]
     key = "android" if target == "play" else "ios"
     for i, shot in enumerate(spec["shots"], 1):
-        src = shot.get(key)
+        src = (target == "ipad" and shot.get("ipad")) or shot.get(key)
         if not src:
             continue
         title = dict(shot, **shot.get(key + "Text", {}))

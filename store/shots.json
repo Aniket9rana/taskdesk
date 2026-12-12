@@ -30,7 +30,8 @@
    "ios": "store-03-list.png",
    "android": "03-list.png",
    "title": "See what waits and what runs",
-   "sub": "Every task on your own server, in one list."
+   "sub": "Every task on your own server, in one list.",
+   "ipad": "store-06-working.png"
   },
   {
    "id": "done",

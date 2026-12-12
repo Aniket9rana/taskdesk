@@ -425,6 +425,7 @@ if [ "${SHOTS_ONLY:-}" = addbutton ]; then
   kill %1 2>/dev/null || true; exit 0
 fi
 if [ "${SHOTS_ONLY:-}" = store ]; then
+  xcrun simctl status_bar "$DEV" override --time "2026-01-13T09:41:00" --dataNetwork wifi --wifiBars 3 --batteryState charged --batteryLevel 100 || true
   (cd "$ROOT/android/demo-live" && python3 -m http.server 8766 --bind 127.0.0.1 >/dev/null 2>&1) &
   sleep 1
   shot store-00-warmup 20 -demoInApp 1  # the first start after the install is slow; this one is not used

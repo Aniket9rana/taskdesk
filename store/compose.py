@@ -42,6 +42,40 @@ def page(target, shot, raw, dark):
             f"<div class=cap><h1>{html.escape(shot['title'])}</h1>{sub}</div>"
             f"<div class=dev><img src='{pathlib.Path(raw).resolve().as_uri()}'></div></body>")
 
+def collapse(path, keep=0.03, hidden=0.085):
+    """The iPhone's chat sits at the bottom of the screen: a short chat leaves a tall empty band under the title. Cut
+    that band (rows of one plain colour) down to a small gap, so the screenshot shows the conversation, not the gap."""
+    from PIL import Image, ImageStat
+    im = Image.open(path).convert("RGB")
+    w, h = im.size
+    g = im.convert("L")
+    plain = []
+    for y in range(h):
+        row = g.crop((int(w * .04), y, int(w * .96), y + 1))
+        st = ImageStat.Stat(row)
+        plain.append(st.stddev[0] < 0.8)
+    best, start = (0, 0), None
+    lo, hi = int(h * .10), int(h * .86)
+    for y in range(lo, hi + 1):
+        if y < hi and plain[y]:
+            start = y if start is None else start
+        elif start is not None:
+            if y - start > best[1] - best[0]: best = (start, y)
+            start = None
+    a, b = best
+    gap = int(h * keep)
+    if b - a < h * .08 or a > h * .45:
+        return path
+    # At most what the frame hides below the canvas (the phone runs off the bottom edge), so the screen keeps its
+    # length and the gap moves to where nobody sees it.
+    cut = min(b - a - gap, int(h * hidden))
+    out = Image.new("RGB", (w, h), im.getpixel((w // 2, a + 1)))
+    out.paste(im.crop((0, 0, w, a + 1)), (0, 0))
+    out.paste(im.crop((0, a + 1 + cut, w, h)), (0, a + 1))
+    tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name
+    out.save(tmp)
+    return tmp
+
 def render(doc, out, w, h):
     with tempfile.NamedTemporaryFile("w", suffix=".html", delete=False) as f:
         f.write(doc)
@@ -89,6 +123,8 @@ def main():
         if not os.path.exists(path):
             print("missing", path); continue
         dest = os.path.join(out, f"{i:02d}-{shot['id']}.png")
+        if target == "iphone" and shot.get("collapse", True):
+            path = collapse(path)
         render(page(target, title, path, shot.get("dark", False)), dest, w, h)
         print(dest)
 

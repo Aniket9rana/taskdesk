@@ -14,7 +14,7 @@ final class DemoLive {
     /// The pictures are 412 × 700 CSS pixels.
     static let size = CGSize(width: 412, height: 700)
 
-    private var tabs = [Tab("d1", page(signIn)), Tab("d2", page(docs))]
+    private var tabs = [Tab("d1", DemoLive.page(DemoLive.signIn)), Tab("d2", DemoLive.page(DemoLive.docs))]
     private var active = "d1"
     private var paused = false
     private var n = 2

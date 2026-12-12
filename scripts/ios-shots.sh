@@ -427,13 +427,14 @@ fi
 if [ "${SHOTS_ONLY:-}" = store ]; then
   (cd "$ROOT/android/demo-live" && python3 -m http.server 8766 --bind 127.0.0.1 >/dev/null 2>&1) &
   sleep 1
-  shot store-01-ask 10 -demoInApp 1 -demoOpen t1
+  shot store-00-warmup 20 -demoInApp 1  # the first start after the install is slow; this one is not used
+  shot store-01-ask 12 -demoInApp 1 -demoOpen t1
   shot store-02-pay 10 -demoInApp 1 -demoApproval store-card
   shot store-03-list 10 -demoInApp 1
   shot store-04-done 10 -demoInApp 1 -demoOpen t2
   shot store-05-multi 10 -demoInApp 1 -demoOpen t3
   shot store-06-working 10 -demoInApp 1 -demoOpen t4
-  shot store-07-live 14 -demoBrowser "http://127.0.0.1:8766/signin.html"
+  shot store-07-live 25 -demoBrowser "http://127.0.0.1:8766/signin.html"
   shot store-08-bots 12 -demoInApp 1 -demoTeam 1 -demoScrollBots 1
   shot store-09-bot 12 -demoInApp 1 -demoTeam 1 -demoOpen b1
   shot store-10-todos 10 -demoInApp 1 -demoSection todos

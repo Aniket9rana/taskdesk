@@ -43,9 +43,11 @@ and its caps, so the UI hides what the engine cannot do.
   5xx are tried 3 times.
 - An answer without text and tool calls is not saved (APIs refuse an assistant message without content; `repair`
   drops such messages from older sessions). An answer cut at the output limit (`finish_reason: length`) says so in the
-  chat. OpenRouter's `reasoning_details` (thought signatures; streamed pieces merged, `mergeDetail`) go back with the
-  assistant message. A streamed tool-call piece without an `index` starts a new call when it brings a new id, else
-  continues the last one.
+  chat; any tool calls it carries are left unauthorized and unrun (the guard never sees them), since a cut completion's
+  JSON can parse while the call itself is only partly formed (#2388) — the step ends there, without its tool_calls, and
+  the next step (if `maxSteps` allows one) starts clean. OpenRouter's `reasoning_details` (thought signatures; streamed
+  pieces merged, `mergeDetail`) go back with the assistant message. A streamed tool-call piece without an `index`
+  starts a new call when it brings a new id, else continues the last one.
 - Step: model call → its text becomes a chat message → each tool call runs → results go back → next call, until an
   answer without tool calls (or 150 steps).
 - Built-in tools, with Claude Code's names and argument names so the chat shows them as usual: `Bash` (bash -c in the

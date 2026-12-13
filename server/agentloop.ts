@@ -568,20 +568,24 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
       used = ans.usage.prompt + ans.usage.completion;
       o.onContext?.(used, window);
     } else used = estimate(s.messages) + fixed + Math.ceil(ans.content.length / 4);
-    const wasCut = ans.finish === 'length' && !ans.toolCalls.length;
+    // A completion cut at the output limit: its tool_calls (if any) may be only partly formed even where the JSON
+    // happens to parse, so none of them is authorized or run; the turn ends here with the truncation note instead.
+    const wasCut = ans.finish === 'length';
+    const runTools = ans.toolCalls.length > 0 && !wasCut;
     const text = ans.content.trim() + (wasCut ? CUT_NOTE : '');
     // OpenRouter's reasoning_details (thought signatures) go back with the message; plain reasoning text does not
     // (servers that do not know the field may refuse it).
     const reasoning = ans.reasoningDetails.length ? { reasoning_details: ans.reasoningDetails } : {};
-    // An empty answer without tool calls is not kept: APIs refuse an assistant message without content.
-    if (ans.toolCalls.length) s.messages.push({ role: 'assistant', content: ans.content || null, tool_calls: ans.toolCalls, ...reasoning });
+    // An empty answer without tool calls is not kept: APIs refuse an assistant message without content. A cut
+    // completion's tool_calls are left off too: they are not run, so there is no result to answer them with.
+    if (runTools) s.messages.push({ role: 'assistant', content: ans.content || null, tool_calls: ans.toolCalls, ...reasoning });
     else if (ans.content) s.messages.push({ role: 'assistant', content: ans.content, ...reasoning });
     save();
     if (text) {
       lastText = text;
       o.onText?.(text);
     }
-    if (!ans.toolCalls.length) return { lastText, steps: step + 1, stopped: 'end', sessionId: s.id };
+    if (!runTools) return { lastText, steps: step + 1, stopped: 'end', sessionId: s.id };
     for (const c of ans.toolCalls) {
       let args: Record<string, unknown> = {};
       let result: ToolResult;

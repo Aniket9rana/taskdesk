@@ -338,6 +338,28 @@ test('answers: an empty one is not saved, a cut one says so, reasoning_details g
   assert.match(c.lastText, /^Half an ans\n\n\[Taskdesk: this answer was cut/);
 });
 
+test('a tool call in a cut-off completion (finish_reason length) is never authorized or run (#2388)', async () => {
+  const s = await fakeServer([{ text: 'Partial answer.', calls: [{ name: 'record', args: { value: 7 } }], finish: 'length' }, { text: 'done' }]);
+  let executed = 0;
+  let guards = 0;
+  const r = await runLoop({
+    ...base(s.url, 'cut-tool'),
+    builtins: false,
+    maxSteps: 1,
+    tools: [{ name: 'record', description: 'Local counter only.', parameters: { type: 'object' }, call: async () => (executed++, { text: 'recorded' }) }],
+    guard: async () => (guards++, null),
+  }, 'Run the test tool.', 'loop-td02');
+  await s.close();
+  assert.equal(guards, 0);
+  assert.equal(executed, 0);
+  assert.match(r.lastText, /^Partial answer\.\n\n\[Taskdesk: this answer was cut/);
+  assert.equal(r.stopped, 'end');
+  // The unanswered tool call is not kept in the session either: no dangling tool_calls without a result.
+  const saved = loadSession(path.join(dir, 'cut-tool.json'), 'x');
+  assert.deepEqual(saved.messages.map((m) => m.role), ['user', 'assistant']);
+  assert.equal((saved.messages.at(-1) as { tool_calls?: unknown }).tool_calls, undefined);
+});
+
 test('compaction: never because the system prompt and tools alone are big, at most once per step', async () => {
   const s = await fakeServer([{ calls: [{ name: 'Bash', args: { command: 'true' } }], usage: { prompt: 900, completion: 5 } }, { text: 'ok', usage: { prompt: 900, completion: 5 } }]);
   let n = 0;

@@ -508,7 +508,14 @@ export function InboxList(props: {
       // The service's own match over whole threads, and the mailbox's hits the Inbox already has: shown once, here.
       const have = new Set(local.map((t) => t.id));
       const byIdT = new Map(threads.map((t) => [t.id, t]));
-      for (const id of [...fresh.local, ...fresh.remote.map((h) => h.known ?? "")]) {
+      // A connector cannot apply Taskdesk's own snooze state, so a known hit that contradicts in:later / -in:later stays out here too.
+      const snoozeOk = (t: InboxThread) => {
+        if (parsed.in !== "snoozed" && parsed.in !== "not_snoozed") return true;
+        const snoozed = !!t.snoozeUntil && t.snoozeUntil > now;
+        return parsed.in === "snoozed" ? snoozed : !snoozed;
+      };
+      const remoteKnown = fresh.remote.map((h) => h.known ?? "").filter((id) => !id || snoozeOk(byIdT.get(id)!));
+      for (const id of [...fresh.local, ...remoteKnown]) {
         const t = id && !have.has(id) ? byIdT.get(id) : undefined;
         if (t) (local.push(t), have.add(id));
       }

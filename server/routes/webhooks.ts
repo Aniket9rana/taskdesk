@@ -16,6 +16,7 @@ import {
   deliveryLinks,
   extractWebhookToken,
   formatWebhookPrompt,
+  githubPrRoute,
   hasAnyWebhooks,
   listWebhooks,
   parseWebhookPayload,
@@ -185,8 +186,41 @@ export async function handleIncomingWebhook(
     const ctx: Ctx = { person: rec.person, actor: { kind: 'system' } };
     const startTask = deps.startTask ?? startTaskFromWebhook;
     const replyTask = deps.replyTask ?? replyTaskFromWebhook;
+    // A GitHub event that `githubPrRoute` knows how to read (a CI run, a review, a comment): only these four names,
+    // so an approved review or an edited comment (out of scope, #2079) keeps today's behavior below, not this gate.
+    const isPrEvent = ev?.sender === 'GitHub' && ['workflow_run', 'check_suite', 'pull_request_review', 'issue_comment'].includes(ev.event);
 
     const result = await asPerson(rec.person, async () => {
+      const startNew = () =>
+        startTask(ctx, {
+          title: payload.title,
+          prompt,
+          cwd: rec.cwd ?? payload.cwd, // the person's folder wins: the request is outside input
+          note: webhookTaskNote(rec.name, payload.source),
+          webhookName: rec.name,
+        });
+
+      // A failed CI run on a pull request, or a changes-requested/commented review or a comment on one from someone
+      // with write access, wakes the open task that worked on it instead of a generic link match or a new task
+      // (#2079); the pull request's own author doing this (the agent's own "fixed it" comment) is dropped outright.
+      // This replaces today's generic link match below for these events, so an unauthorized sender's comment (which
+      // can still carry the pull request's own link in its payload) never reaches that match either.
+      if (isPrEvent && rec.allowReply && !payload.taskId) {
+        const route = ev && parsed.json ? githubPrRoute(ev, parsed.json) : null;
+        if (route && 'drop' in route) return { status: 200, body: { ok: true, skipped: true } };
+        if (route) {
+          const hit = taskForLinks(rec.person, route.links);
+          if (hit) {
+            const num = Number(/\/pull\/(\d+)$/.exec(hit.link)?.[1]);
+            return replyTask(ctx, hit.taskId, {
+              prompt: formatWebhookPrompt(rec.name, { ...payload, text: route.message(num) }, hit.link),
+              webhookName: rec.name,
+            });
+          }
+        }
+        return startNew();
+      }
+
       // With replies allowed, a delivery that names a link one of the person's open tasks produced (its PR, issue,
       // deploy) goes into that task instead of starting one.
       const hit = !payload.taskId && rec.allowReply ? taskForLinks(rec.person, deliveryLinks(payload.text)) : null;
@@ -197,13 +231,7 @@ export async function handleIncomingWebhook(
         }
         return replyTask(ctx, payload.taskId, { prompt, webhookName: rec.name });
       }
-      return startTask(ctx, {
-        title: payload.title,
-        prompt,
-        cwd: rec.cwd ?? payload.cwd, // the person's folder wins: the request is outside input
-        note: webhookTaskNote(rec.name, payload.source),
-        webhookName: rec.name,
-      });
+      return startNew();
     });
 
     if (result.status < 400) recordWebhookUse(rec.id);

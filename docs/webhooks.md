@@ -69,6 +69,23 @@ These services post their own JSON, without a `text` field. Paste the webhook UR
 - A redelivery (a timeout, a `5xx`, or **Redeliver** in GitHub) within 15 minutes gets the first answer again, with `Idempotent-Replay: true`, instead of starting a second task. Taskdesk matches it by the delivery's id (`X-GitHub-Delivery`, Sentry's `Request-ID`, `Linear-Delivery`). Any other caller can do the same with an `Idempotency-Key` header.
 - Pick only the events you want a task for: every delivery starts a task, and the 10-per-minute limit below still holds. Deliveries over 64 KiB (a push with many commits, for example) are refused with `413`.
 
+### A GitHub pull request event goes to the task that opened it
+
+With **May reply to existing tasks** on, these GitHub deliveries go into the open task that worked on the pull request they name, instead of starting a new one — so the agent that knows the branch and the change hears about trouble on it directly:
+
+| Delivery | Only when | The pull request |
+|---|---|---|
+| `workflow_run`, `check_suite` | `action: completed`, conclusion `failure` or `timed_out` | its `pull_requests[]`, with `repository.full_name` |
+| `pull_request_review` | `submitted`, state `changes_requested` or `commented` | `pull_request.html_url` |
+| `issue_comment` | `created` on a pull request (`issue.pull_request` set) | `issue.html_url` |
+
+- The task: your open (not archived, not incognito) tasks, newest activity first, the first whose chat names `https://github.com/<repo>/pull/<n>` for that pull request — the same link match a webhook reply already does above, and the same PR-URL match `report_done` uses to hold a done card back while a pull request is open (`prRefs`, `server/prcheck.ts`).
+- The message says what happened in one line, for example `CI failed on #123 (workflow "test", run <html_url>)`, `Changes requested on #123 (<review html_url>)`, or `New comment on #123 (<comment html_url>)` — framed as untrusted input like any webhook text. The agent reads the logs or the thread itself with `gh`.
+- A review or a comment counts only from someone with write access to the repository (`author_association` `OWNER`, `MEMBER`, or `COLLABORATOR`); anyone else's falls back to today's behavior (a new task) exactly as if this routing did not exist — a public repository takes comments from anyone, and that text would otherwise land in a session with full tool access.
+- A review or a comment by the pull request's own author (`sender.login` = the pull request's own `user.login`, the `gh` login the agent used to open it) is dropped outright: no reply, no new task either. This is what keeps the agent's own "fixed it" comment from waking its own task again.
+- No open task named that pull request (or the event or its sender does not qualify above): a new task starts, exactly as today. A webhook without **May reply to existing tasks** is unaffected by any of this.
+- Out of scope, left for later: a merged or closed pull request telling its task, and an approved review — neither is in this event table.
+
 ## Limits and status codes (`404` vs `429`)
 
 - **Body size:** 64 KiB maximum (`413 Payload Too Large` when exceeded); `text` is limited to 32,000 characters.

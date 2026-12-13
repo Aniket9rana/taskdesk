@@ -523,3 +523,225 @@ test('webhook base: a request through the phone listener is told apart (its addr
   assert.ok(!base.url.includes('100.64.0.9'), base.url);
   assert.equal(base.public, false);
 });
+
+describe('GitHub: routing a CI failure or a review/comment into the task that opened the pull request (#2079)', () => {
+  const ghEvent = (event: string, delivery = 'd0000001-0000-0000-0000-000000000001'): import('./webhooks.ts').WebhookEvent => ({ sender: 'GitHub', event, delivery });
+
+  test('workflow_run / check_suite: only a completed run that failed or timed out names a pull request', () => {
+    const repo = { repository: { full_name: 'acme/app' } };
+    assert.equal(
+      webhooks.githubPrRoute(ghEvent('workflow_run'), { action: 'in_progress', workflow_run: { conclusion: null }, ...repo }),
+      null,
+      'not completed yet',
+    );
+    assert.equal(
+      webhooks.githubPrRoute(ghEvent('workflow_run'), { action: 'completed', workflow_run: { conclusion: 'success', pull_requests: [{ number: 1 }] }, ...repo }),
+      null,
+      'a green run is not in scope',
+    );
+    assert.equal(
+      webhooks.githubPrRoute(ghEvent('workflow_run'), { action: 'completed', workflow_run: { conclusion: 'failure', pull_requests: [] }, ...repo }),
+      null,
+      'not attached to a pull request',
+    );
+
+    const run = webhooks.githubPrRoute(ghEvent('workflow_run'), {
+      action: 'completed',
+      workflow_run: { name: 'test', conclusion: 'failure', html_url: 'https://github.com/acme/app/actions/runs/9', pull_requests: [{ number: 55 }] },
+      ...repo,
+    });
+    assert(run && 'links' in run);
+    if (run && 'links' in run) {
+      assert.deepEqual(run.links, ['https://github.com/acme/app/pull/55']);
+      assert.equal(run.message(55), 'CI failed on #55 (workflow "test", run https://github.com/acme/app/actions/runs/9)');
+    }
+
+    const suite = webhooks.githubPrRoute(ghEvent('check_suite'), {
+      action: 'completed',
+      check_suite: { conclusion: 'timed_out', app: { name: 'CI' }, pull_requests: [{ number: 7 }, { number: 8 }] },
+      ...repo,
+    });
+    assert(suite && 'links' in suite);
+    if (suite && 'links' in suite) {
+      assert.deepEqual(suite.links, ['https://github.com/acme/app/pull/7', 'https://github.com/acme/app/pull/8'], 'several candidates, most specific order kept');
+      assert.equal(suite.message(7), 'CI failed on #7 (check suite "CI")');
+    }
+  });
+
+  test('pull_request_review / issue_comment: only changes requested or a comment, only write access, never the pull request author', () => {
+    const pr = { html_url: 'https://github.com/acme/app/pull/12', user: { login: 'alice' } };
+
+    assert.equal(
+      webhooks.githubPrRoute(ghEvent('pull_request_review'), { action: 'submitted', review: { state: 'approved', author_association: 'OWNER' }, pull_request: pr, sender: { login: 'bob' } }),
+      null,
+      'an approval is out of scope',
+    );
+    assert.equal(
+      webhooks.githubPrRoute(ghEvent('pull_request_review'), {
+        action: 'submitted',
+        review: { state: 'changes_requested', author_association: 'NONE', html_url: `${pr.html_url}#pullrequestreview-1` },
+        pull_request: pr,
+        sender: { login: 'rando' },
+      }),
+      null,
+      'no write access: falls back to today\'s behavior',
+    );
+    assert.deepEqual(
+      webhooks.githubPrRoute(ghEvent('pull_request_review'), { action: 'submitted', review: { state: 'commented', author_association: 'OWNER' }, pull_request: pr, sender: { login: 'alice' } }),
+      { drop: true },
+      "the pull request's own author commenting on it: dropped, not even a new task",
+    );
+
+    const review = webhooks.githubPrRoute(ghEvent('pull_request_review'), {
+      action: 'submitted',
+      review: { state: 'changes_requested', author_association: 'MEMBER', html_url: `${pr.html_url}#pullrequestreview-9` },
+      pull_request: pr,
+      sender: { login: 'bob' },
+    });
+    assert(review && 'links' in review);
+    if (review && 'links' in review) {
+      assert.deepEqual(review.links, [pr.html_url]);
+      assert.equal(review.message(12), `Changes requested on #12 (${pr.html_url}#pullrequestreview-9)`);
+    }
+
+    assert.equal(
+      webhooks.githubPrRoute(ghEvent('issue_comment'), { action: 'created', issue: { html_url: 'https://github.com/acme/app/issues/3', user: { login: 'alice' } }, comment: { author_association: 'OWNER' }, sender: { login: 'bob' } }),
+      null,
+      'a comment on a plain issue, not a pull request',
+    );
+
+    const comment = webhooks.githubPrRoute(ghEvent('issue_comment'), {
+      action: 'created',
+      issue: { html_url: pr.html_url, pull_request: {}, user: { login: 'alice' } },
+      comment: { author_association: 'COLLABORATOR', html_url: `${pr.html_url}#issuecomment-2` },
+      sender: { login: 'bob' },
+    });
+    assert(comment && 'links' in comment);
+    if (comment && 'links' in comment) assert.equal(comment.message(12), `New comment on #12 (${pr.html_url}#issuecomment-2)`);
+
+    assert.deepEqual(
+      webhooks.githubPrRoute(ghEvent('issue_comment'), {
+        action: 'created',
+        issue: { html_url: pr.html_url, pull_request: {}, user: { login: 'alice' } },
+        comment: { author_association: 'OWNER' },
+        sender: { login: 'alice' },
+      }),
+      { drop: true },
+    );
+  });
+
+  test('HTTP: a failed CI run, a qualifying review or comment wakes the open task that opened the pull request', async () => {
+    const store = await import('./store.ts');
+    const mk = (title: string, extra: Record<string, unknown> = {}) => store.createTask({ prompt: title, cwd: tmpDir, model: 'sonnet', title, ...extra }).id;
+    const tool = (id: string, result: string) => store.addEvent(id, { kind: 'tool', name: 'Bash', summary: 'gh pr create', input: 'gh pr create --fill', result });
+
+    const pr = 'https://github.com/acme/app/pull/55';
+    const owner = mk('opened #55');
+    tool(owner, `Creating pull request\n\n${pr}\n`);
+
+    const { token } = webhooks.createWebhook(null, { name: 'GitHub', allowReply: true });
+    const started: string[] = [];
+    const replied: Array<{ taskId: string; prompt: string }> = [];
+
+    await withServer(
+      (req, res) => {
+        void routes.handleIncomingWebhook(req, res, new URL(req.url ?? '/', 'http://127.0.0.1'), {
+          startTask: async () => {
+            started.push('new');
+            return { status: 201, body: { ok: true, taskId: `task-${started.length}`, created: true } };
+          },
+          replyTask: (_ctx, taskId, opts) => {
+            replied.push({ taskId, prompt: opts.prompt });
+            return { status: 200, body: { ok: true, taskId, created: false } };
+          },
+        });
+      },
+      async (baseUrl) => {
+        const send = (event: string, delivery: string, body: unknown) =>
+          fetch(`${baseUrl}/webhook/${token}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-github-event': event, 'x-github-delivery': delivery },
+            body: JSON.stringify(body),
+          });
+
+        // 1. A failed CI run on the pull request wakes the task that opened it.
+        const ci = await send('workflow_run', 'd0000001-0000-0000-0000-000000000001', {
+          action: 'completed',
+          workflow_run: { name: 'test', conclusion: 'failure', html_url: 'https://github.com/acme/app/actions/runs/9', pull_requests: [{ number: 55 }] },
+          repository: { full_name: 'acme/app' },
+        });
+        assert.equal(ci.status, 200);
+        assert.equal(replied.length, 1);
+        assert.equal(replied[0].taskId, owner);
+        assert.match(replied[0].prompt, /CI failed on #55 \(workflow "test", run https:\/\/github\.com\/acme\/app\/actions\/runs\/9\)/);
+
+        // A redelivery is answered once: the CI run does not reach the task a second time.
+        const redelivered = await send('workflow_run', 'd0000001-0000-0000-0000-000000000001', {
+          action: 'completed',
+          workflow_run: { name: 'test', conclusion: 'failure', html_url: 'https://github.com/acme/app/actions/runs/9', pull_requests: [{ number: 55 }] },
+          repository: { full_name: 'acme/app' },
+        });
+        assert.equal(redelivered.headers.get('idempotent-replay'), 'true');
+        assert.equal(replied.length, 1);
+
+        // 2. A changes-requested review from a collaborator wakes it too.
+        const review = await send('pull_request_review', 'd0000002-0000-0000-0000-000000000002', {
+          action: 'submitted',
+          review: { state: 'changes_requested', author_association: 'COLLABORATOR', html_url: `${pr}#pullrequestreview-1` },
+          pull_request: { html_url: pr, user: { login: 'alice' } },
+          sender: { login: 'bob' },
+        });
+        assert.equal(review.status, 200);
+        assert.equal(replied.length, 2);
+        assert.equal(replied[1].taskId, owner);
+        assert.match(replied[1].prompt, /Changes requested on #55/);
+
+        // 3. A comment from someone with no write access to the repository falls back to a new task.
+        const outsider = await send('issue_comment', 'd0000003-0000-0000-0000-000000000003', {
+          action: 'created',
+          issue: { html_url: pr, pull_request: {}, user: { login: 'alice' } },
+          comment: { author_association: 'NONE', html_url: `${pr}#issuecomment-1` },
+          sender: { login: 'rando' },
+        });
+        assert.equal(outsider.status, 201);
+        assert.equal(started.length, 1);
+        assert.equal(replied.length, 2);
+
+        // 4. The pull request's own author commenting (the agent's own "fixed it") is skipped: no reply, no new task.
+        const own = await send('issue_comment', 'd0000004-0000-0000-0000-000000000004', {
+          action: 'created',
+          issue: { html_url: pr, pull_request: {}, user: { login: 'alice' } },
+          comment: { author_association: 'OWNER', html_url: `${pr}#issuecomment-2` },
+          sender: { login: 'alice' },
+        });
+        assert.equal(own.status, 200);
+        assert.deepEqual(await own.json(), { ok: true, skipped: true });
+        assert.equal(started.length, 1);
+        assert.equal(replied.length, 2);
+
+        // 5. A comment naming a pull request no open task worked on falls back to a new task.
+        const noMatch = await send('issue_comment', 'd0000005-0000-0000-0000-000000000005', {
+          action: 'created',
+          issue: { html_url: 'https://github.com/acme/app/pull/999', pull_request: {}, user: { login: 'alice' } },
+          comment: { author_association: 'OWNER', html_url: 'https://github.com/acme/app/pull/999#issuecomment-3' },
+          sender: { login: 'bob' },
+        });
+        assert.equal(noMatch.status, 201);
+        assert.equal(started.length, 2);
+
+        // 6. The task that opened it, once archived, is never a candidate: falls back to a new task.
+        store.updateTask(owner, { status: 'archived' });
+        const afterArchive = await send('issue_comment', 'd0000006-0000-0000-0000-000000000006', {
+          action: 'created',
+          issue: { html_url: pr, pull_request: {}, user: { login: 'alice' } },
+          comment: { author_association: 'OWNER', html_url: `${pr}#issuecomment-4` },
+          sender: { login: 'bob' },
+        });
+        assert.equal(afterArchive.status, 201);
+        assert.equal(started.length, 3);
+        assert.equal(replied.length, 2);
+      },
+    );
+    store.flushTasks();
+  });
+});

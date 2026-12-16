@@ -457,6 +457,40 @@ test('after a handover the task’s connector token from before is refused; the 
   assert.equal(mcpAllowed(t.id, after), true);
 });
 
+test('a regular task’s side chats go along with it, with their own new session', async () => {
+  const t = store.createTask({ prompt: 'shared work', cwd: path.join(dir, 'home', 'td-ann', 'Source'), model: 'opus', owner: 'ann' });
+  const open = store.createTask({ prompt: 'side', cwd: path.join(dir, 'home', 'td-ann', 'Source'), model: 'opus', owner: 'ann', sideOf: t.id });
+  store.updateTask(open.id, { sessionId: 's' });
+  const busy = store.createTask({ prompt: 'busy side', cwd: path.join(dir, 'home', 'td-ann', 'Source'), model: 'opus', owner: 'ann', sideOf: t.id });
+  store.updateTask(busy.id, { busy: true });
+  const others = store.createTask({ prompt: 'bob’s own side', cwd: dir, model: 'opus', owner: 'bob', sideOf: t.id });
+  assert.equal((await offerTask(ctx('ann'), t.id, 'bob')).status, 200);
+  const r = await pick(ctx('bob'), t.id, openCards(t.id)[0].id, 'takeover-yes');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal((r.body as { tasks: number; later: number }).tasks, 1);
+  assert.equal((r.body as { tasks: number; later: number }).later, 1);
+  assert.equal(store.getTask(t.id)!.owner, 'bob');
+  assert.equal(store.getTask(open.id)!.owner, 'bob', 'the open side chat moves at once');
+  assert.equal(store.getTask(open.id)!.sessionId, null, 'a new session, not the old owner’s');
+  assert.equal(store.getTask(busy.id)!.owner, 'ann', 'it works: it moves when its turn ends');
+  assert.equal(store.getTask(others.id)!.owner, 'bob', 'another person’s own side chat under the same main chat was already theirs');
+  store.updateTask(busy.id, { busy: false });
+  const { afterTurnHandover } = await import('./handover.ts');
+  afterTurnHandover(busy.id);
+  assert.equal(store.getTask(busy.id)!.owner, 'bob');
+  assert.equal(store.getTask(busy.id)!.ownerOffer, null);
+});
+
+test('a Bot’s side chats go along with it too', async () => {
+  const t = bot();
+  const side = store.createTask({ prompt: 'bot side', cwd: path.join(dir, 'home', 'td-ann', 'Source'), model: 'opus', owner: 'ann', sideOf: t.id });
+  assert.equal((await offer(ctx('ann'), t.id, 'bob')).status, 200);
+  const r = await take(ctx('bob'), t.id);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal((r.body as { tasks: number }).tasks, 1);
+  assert.equal(store.getTask(side.id)!.owner, 'bob');
+});
+
 test('a reminder’s follow-up ends with a handover; a follow-up names who set it', async () => {
   const { fireReminders } = await import('./runner.ts');
   const t = store.createTask({ prompt: 'x', cwd: path.join(dir, 'home', 'td-ann', 'Source'), model: 'opus', owner: 'ann' });

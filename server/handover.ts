@@ -122,13 +122,13 @@ export function takeHandover(ctx: Ctx, task: Task): { owner: string; cwd: string
   }
   const moved = task.bot
     ? moveBot(task, task.owner, o.to, ctx)
-    : { owner: o.to, cwd: moveTask(task, task.owner, o.to, ctx), tasks: 0, later: 0 };
+    : { owner: o.to, ...moveTask(task, task.owner, o.to, ctx) };
   return { ...moved, waits: false };
 }
 
 /** The Bot and the open tasks it started for the old owner go to the new owner. */
 function moveBot(task: Task, from: string, to: string, ctx: Ctx | null): { owner: string; cwd: string; tasks: number; later: number } {
-  const cwd = moveTask(task, from, to, ctx);
+  const { cwd, tasks: sideTasks, later: sideLater } = moveTask(task, from, to, ctx);
   // Bot side: the new owner leaves its team, the old owner leaves it, a manager of theirs is the new owner.
   const now = getTask(task.id)!;
   const team = (now.bot!.team ?? []).filter((p) => p !== to && p !== from);
@@ -149,8 +149,8 @@ function moveBot(task: Task, from: string, to: string, ctx: Ctx | null): { owner
     if (list) list.push(t);
     else children.set(by.taskId, [t]);
   }
-  let moved = 0;
-  let later = 0;
+  let moved = sideTasks;
+  let later = sideLater;
   const seen = new Set([task.id]);
   const queue = [task.id];
   while (queue.length) {
@@ -165,8 +165,9 @@ function moveBot(task: Task, from: string, to: string, ctx: Ctx | null): { owner
         updateTask(t.id, { ownerOffer: { to, from, at: Date.now(), taken: true } });
         later++;
       } else {
-        moveTask(t, from, to, ctx);
-        moved++;
+        const m = moveTask(t, from, to, ctx);
+        moved += 1 + m.tasks;
+        later += m.later;
       }
     }
   }
@@ -187,8 +188,9 @@ export function afterTurnHandover(taskId: string): void {
   moveBot(t, o.from, o.to, null);
 }
 
-/** Moves one task to another person: their folder, their user's new sessions; what the old owner approved ends. */
-function moveTask(task: Task, from: string, to: string, ctx: Ctx | null): string {
+/** Moves one task to another person: their folder, their user's new sessions; what the old owner approved ends. Its
+ *  side chats (`sideOf`) go along too; one that works now moves when its own turn ends. */
+function moveTask(task: Task, from: string, to: string, ctx: Ctx | null): { cwd: string; tasks: number; later: number } {
   const oldCwd = task.cwd;
   const cwd = handoverCwd(oldCwd, from, to);
   // Its scheduled jobs pause: a job or gate set up before (or while the offer waited) never runs as the new owner unseen.
@@ -248,7 +250,26 @@ function moveTask(task: Task, from: string, to: string, ctx: Ctx | null): string
   const text = `${getPerson(to)?.name ?? to} took it over from ${getPerson(from)?.name ?? from}${agent}${paused}${reminder}`;
   if (ctx) activity(task.id, 'schedule', text, { by: byOf(ctx, task.id) });
   else activity(task.id, 'schedule', text);
-  return cwd;
+  const sides = moveSideChats(task.id, from, to, ctx);
+  return { cwd, tasks: sides.moved, later: sides.later };
+}
+
+/** Side chats of a moved task (`sideOf`) still owned by the old owner go along too; one that works now moves when
+ *  its own turn ends (`afterTurnHandover`), same as a Bot's busy child task. */
+function moveSideChats(taskId: string, from: string, to: string, ctx: Ctx | null): { moved: number; later: number } {
+  let moved = 0;
+  let later = 0;
+  for (const s of listTasks()) {
+    if (s.sideOf !== taskId || s.owner !== from) continue;
+    if (s.busy || isRunning(s.id) || isPlacing(s.id)) {
+      updateTask(s.id, { ownerOffer: { to, from, at: Date.now(), taken: true } });
+      later++;
+    } else {
+      moveTask(s, from, to, ctx);
+      moved++;
+    }
+  }
+  return { moved, later };
 }
 
 /** The card of a takeover offer in the task's chat (proposal kind "takeover", only the person it is offered to sees it,
